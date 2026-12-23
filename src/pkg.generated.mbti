@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "unmbt/ts-strip"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn strip(String, mode? : StripMode) -> String raise StripError
+
+pub fn strip_utf8(Bytes, mode? : StripMode) -> Bytes raise StripError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror StripError {
+  UnsupportedSyntax(message~ : String, offset~ : Int32, line~ : Int32, col~ : Int32)
+  UnexpectedToken(message~ : String, offset~ : Int32, line~ : Int32, col~ : Int32)
+}
+pub impl Show for StripError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum StripMode {
+  Ts
+}
+
+// Type aliases
+
+// Traits

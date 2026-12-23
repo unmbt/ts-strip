@@ -1,0 +1,200 @@
+name: CI and Release
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to mooncakes.io after all checks pass'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        uses: hustcer/setup-moonbit@v1
+        with:
+          version: '1.0.0-rc1+3c0520448'
+          core-version: '1.0.0-rc1+3c0520448'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update Registry & Dependencies
+        run: moon update
+
+      - name: Check Formatting
+        if: runner.os == 'Linux'
+        run: moon fmt --check
+
+      - name: Verify Public API (.mbti)
+        if: runner.os == 'Linux'
+        run: |
+          moon info
+          git diff --exit-code src/pkg.generated.mbti
+
+      - name: Check All Four Targets
+        run: |
+          moon check --target native --warn-list +73 --deny-warn
+          moon check --target js --warn-list +73 --deny-warn
+          moon check --target wasm --warn-list +73 --deny-warn
+          moon check --target wasm-gc --warn-list +73 --deny-warn
+
+      - name: Test All Four Targets
+        run: |
+          moon test --target native
+          moon test --target js
+          moon test --target wasm
+          moon test --target wasm-gc
+
+      - name: Verify Packaging
+        if: runner.os == 'Linux'
+        run: moon package --list
+
+  differential-test:
+    name: Differential & V8 Verification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        uses: hustcer/setup-moonbit@v1
+        with:
+          version: '1.0.0-rc1+3c0520448'
+          core-version: '1.0.0-rc1+3c0520448'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Clone Pinned Reference Suites (.refs/)
+        shell: bash
+        run: |
+          mkdir -p .refs
+          git init .refs/ts-blank-space
+          git -C .refs/ts-blank-space remote add origin https://github.com/bloomberg/ts-blank-space.git
+          git -C .refs/ts-blank-space fetch --depth 1 origin 85accf4b25c6e583b44b1118bd701bb9ba173323
+          git -C .refs/ts-blank-space checkout --detach FETCH_HEAD
+
+          git init .refs/amaro
+          git -C .refs/amaro remote add origin https://github.com/nodejs/amaro.git
+          git -C .refs/amaro fetch --depth 1 origin 4b2dd464b7b9094bf5ab9c8bbc1155db54c05e48
+          git -C .refs/amaro checkout --detach FETCH_HEAD
+
+      - name: Build JS Differential Bridge
+        run: moon -C tools/diff-bridge build --target js --release
+
+      - name: Run Golden & V8 Differential Tests
+        run: node --experimental-vm-modules tools/diff_test.mjs
+
+  publish:
+    name: Publish to mooncakes.io
+    needs: [check, differential-test]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        uses: hustcer/setup-moonbit@v1
+        with:
+          version: '1.0.0-rc1+3c0520448'
+          core-version: '1.0.0-rc1+3c0520448'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update Registry & Dependencies
+        run: moon update
+
+      - name: Verify Tag Version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          module_version="$(grep -E '^version\s*=' moon.mod | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          if [ "v${module_version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match moon.mod version ${module_version}."
+            exit 1
+          fi
+
+      - name: Configure Mooncakes Credentials
+        shell: bash
+        env:
+          MOONCAKES_CREDENTIALS: ${{ secrets.MOONCAKES_CREDENTIALS }}
+        run: |
+          if [ -z "${MOONCAKES_CREDENTIALS}" ]; then
+            echo "MOONCAKES_CREDENTIALS is not configured."
+            exit 1
+          fi
+          install -d -m 700 "${HOME}/.moon"
+          printf '%s' "${MOONCAKES_CREDENTIALS}" > "${HOME}/.moon/credentials.json"
+          chmod 600 "${HOME}/.moon/credentials.json"
+
+      - name: Publish Module
+        run: |
+          moon publish --dry-run
+          moon publish
+
+      - name: Cleanup Mooncakes Credentials
+        if: always()
+        shell: bash
+        run: rm -f "${HOME}/.moon/credentials.json"
+
+      - name: Upload Published Archive
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: mooncakes-package
+          path: _build/publish/*.zip
+          retention-days: 7
+
+  release:
+    name: Create GitHub Release
+    needs: [publish]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Published Archive
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: artifacts/*
+          generate_release_notes: true

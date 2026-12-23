@@ -1,0 +1,13 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "unmbt/ts-strip" @ts_strip,
+} for "test"
+
+import {
+  "moonbitlang/core/bench",
+} for "wbtest"
+
+pkgtype(kind: "library")

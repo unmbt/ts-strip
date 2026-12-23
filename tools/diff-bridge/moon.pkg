@@ -1,0 +1,13 @@
+import {
+  "unmbt/ts-strip" @ts_strip,
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "js": {
+      "format": "esm",
+    },
+  },
+)

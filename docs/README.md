@@ -1,6 +1,6 @@
 # `ts-strip` SDD 开发文档总览
 
-> 状态：**`Spec Ready`（规格冻结待实现 — Phase 1 ~ Phase 4 按门禁串行推进）**
+> 状态：**`Implemented`（Phase 1 ~ Phase 4 全部完成，全四目标门禁 + 119 项差分测试全绿）**
 >
 > `ts-strip`（包名 `unmbt/ts-strip`）是一个**纯 MoonBit、零外部依赖、单趟无 AST、全后端（`native` / `wasm` / `wasm-gc` / `js`）**的 TypeScript 类型擦除（Type Stripping）库。它以**等长 ASCII 空格替换**方式将可擦除的 TypeScript 语法转为可执行 JavaScript，严格保持 100% 行号守恒，无需生成 SourceMap，既可独立使用，也可作为 [`mbt-v8`](../../mbt-v8/docs/README.md) 的可选前端管线直接将 `.ts` 源码以零编码转换路径喂给 V8 引擎。
 

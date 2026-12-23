@@ -1,0 +1,13 @@
+# Exclude local build, cache, and development-only files from mooncakes.io packages
+.git/
+.github/
+.refs/
+.mooncakes/
+.repos/
+_build/
+target/
+node_modules/
+tools/
+docs/
+AGENTS.md
+bump.config.json

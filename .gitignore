@@ -1,0 +1,12 @@
+# Isolated reference repositories (clean-room barrier)
+.refs/
+
+# MoonBit build & cache directories
+_build/
+tools/diff-bridge/_build/
+target/
+.mooncakes/
+.repos/
+
+# Node / test artifacts
+node_modules/
