@@ -6,7 +6,7 @@ readme = "README.md"
 
 repository = "https://github.com/unmbt/ts-strip"
 
-license = "Apache-2.0"
+license = "MIT"
 
 keywords = [
   "typescript",
