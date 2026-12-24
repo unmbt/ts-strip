@@ -69,7 +69,7 @@ ts-strip/
 name = "unmbt/ts-strip"
 version = "0.1.0"
 source = "src"
-license = "Apache-2.0"
+license = "MIT"
 description = "Lightweight, zero-dependency, single-pass TypeScript type-stripping library in pure MoonBit"
 ```
 
