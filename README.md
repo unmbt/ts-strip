@@ -1,7 +1,7 @@
 # ts-strip
 
 [![CI](https://github.com/unmbt/ts-strip/actions/workflows/ci.yml/badge.svg)](https://github.com/unmbt/ts-strip/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
 English | [简体中文](./README.zh.md)
 
@@ -120,4 +120,4 @@ moon bench --target native --release
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE). Third-party dependency and reference licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

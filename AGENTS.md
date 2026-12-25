@@ -3,7 +3,7 @@
 > **模块标识**：`unmbt/ts-strip`（纯 MoonBit 轻量级、零外部依赖、单趟无 AST 的 TypeScript 类型擦除库，对齐 Node.js `amaro` / TypeScript `erasableSyntaxOnly` / `ts-blank-space`）  
 > **支持目标**：全四目标（`native` / `js` / `wasm` / `wasm-gc`），零第三方依赖  
 > **目标编译器与工具链**：MoonBit `v1.0.0-rc1+`（`moon 0.1.20261126+`），现代 `moon.mod` / `moon.pkg` DSL  
-> **许可协议**：Apache-2.0  
+> **许可协议**：MIT（第三方依赖许可见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)）  
 > **文档用途**：面向 AI 编码智能体的顶层协作入口、红线约束与验收门禁。在修改任何代码前，必须先阅读本总纲与 [`docs/README.md`](./docs/README.md)，并按任务加载对应 `docs/spec/`、`docs/architecture/` 与 `docs/decisions/` 文档。
 
 ## 1. SDD 规格文档导航索引
