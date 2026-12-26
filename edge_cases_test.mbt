@@ -49,13 +49,13 @@ test "backtracking: chained less-than comparisons avoid quadratic retries and de
 
 ///|
 test "backtracking: depth overflow fails fast without exponential hang or unstripped TS" {
-  // 260 nested `(x = ...)` must fail fast with Maximum nesting depth exceeded (never hang)
+  // 200 nested `(x = ...)` must fail fast with Maximum nesting depth exceeded (never hang or overflow Wasm stack)
   let sb = StringBuilder()
-  for i in 0..<260 {
+  for i in 0..<200 {
     sb.write_string("(x\{i} = ")
   }
   sb.write_string("1")
-  for _ in 0..<260 {
+  for _ in 0..<200 {
     sb.write_char(')')
   }
   sb.write_char(';')
@@ -67,10 +67,10 @@ test "backtracking: depth overflow fails fast without exponential hang or unstri
     _ => fail("expected depth overflow to raise UnexpectedToken")
   }
 
-  // Across the entire depth boundary (n = 250..260), `(z: number) => z` must
+  // Across the entire depth boundary (n = 155..165), `(z: number) => z` must
   // EITHER be stripped properly OR raise Maximum nesting depth exceeded — NEVER leave `: number` unstripped.
   let mut saw_arrow_overflow = false
-  for n in 250..<=260 {
+  for n in 155..<=165 {
     let sb2 = StringBuilder()
     for i in 0..<n {
       sb2.write_string("(x\{i} = ")
@@ -92,10 +92,10 @@ test "backtracking: depth overflow fails fast without exponential hang or unstri
   }
   assert_true(saw_arrow_overflow)
 
-  // Across the entire depth boundary (n = 250..260), `fn<number>(1);` must
+  // Across the entire depth boundary (n = 155..165), `fn<number>(1);` must
   // EITHER be stripped properly OR raise Maximum nesting depth exceeded — NEVER leave `<number>` unstripped.
   let mut saw_generic_overflow = false
-  for n in 250..<=260 {
+  for n in 155..<=165 {
     let sb3 = StringBuilder()
     for _ in 0..<n {
       sb3.write_char('{')
@@ -118,7 +118,7 @@ test "backtracking: depth overflow fails fast without exponential hang or unstri
 
   // Nested speculative catch chains: inner `skip_type` depth overflow must NEVER be swallowed by outer catch
   let mut saw_nested_arrow_overflow = false
-  for n in 250..<=260 {
+  for n in 155..<=165 {
     let sba = StringBuilder()
     for i in 0..<n {
       sba.write_string("(x\{i} = ")
@@ -141,7 +141,7 @@ test "backtracking: depth overflow fails fast without exponential hang or unstri
   assert_true(saw_nested_arrow_overflow)
 
   let mut saw_nested_generic_overflow = false
-  for n in 250..<=260 {
+  for n in 155..<=165 {
     let sbg = StringBuilder()
     for _ in 0..<n {
       sbg.write_char('{')

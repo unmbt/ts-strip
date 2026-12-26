@@ -1,5 +1,9 @@
 ///|
-let max_nesting_depth : Int32 = 512
+/// Maximum parser recursion depth. Chosen so worst-case expression/param
+/// nesting (~7 Wasm debug frames per +2 depth) stays comfortably within
+/// ARM64 (macOS) V8 Wasm call stack limits while keeping ample headroom
+/// above real-world deeply nested code (e.g. 185+ nested parens).
+let max_nesting_depth : Int32 = 320
 
 ///|
 fn Parser::enter_depth(self : Parser) -> Unit raise StripError {
