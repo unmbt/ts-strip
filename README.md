@@ -13,7 +13,7 @@ A lightweight, zero-dependency, single-pass TypeScript type-stripping library wr
 
 - **Zero Dependencies & All Backends**: Pure MoonBit implementation targeting `native`, `wasm`, `wasm-gc`, and `js`.
 - **Single-Pass, AST-Free Architecture**: Scans source bytes without allocating an AST or full token array, collecting fixed-width edit spans and performing a single linear rewrite.
-- **Line & Column Preservation**: Retains all `\n` and `\r` characters so runtime stack traces map 1:1 back to original `.ts` files, including ASI protection and multi-line generic arrow parenthesis shifting.
+- **Line & Column Preservation**: Retains all `\n`, `\r`, U+2028, and U+2029 line terminators so runtime stack traces map 1:1 back to original `.ts` files, including ASI protection and multi-line generic arrow parenthesis shifting.
 - **Strict `erasableSyntaxOnly` Spec**: Aligns with Node.js `amaro` (`--experimental-strip-types`), Bloomberg `ts-blank-space`, and TypeScript 5.8 `erasableSyntaxOnly`. Rejects syntax requiring runtime emit with precise `(offset, line, col)` locations.
 - **UTF-8 Fast Path**: Provides `strip_utf8(Bytes)` for zero-transcoding integration with native JS engines like V8 (pure JS inputs return the original `Bytes` with zero copy).
 
@@ -95,8 +95,8 @@ pub(all) enum StripMode {
 }
 
 pub(all) suberror StripError {
-  UnsupportedSyntax(message~ : String, offset~ : Int, line~ : Int, col~ : Int)
-  UnexpectedToken(message~ : String, offset~ : Int, line~ : Int, col~ : Int)
+  UnsupportedSyntax(message~ : String, offset~ : Int32, line~ : Int32, col~ : Int32)
+  UnexpectedToken(message~ : String, offset~ : Int32, line~ : Int32, col~ : Int32)
 }
 
 pub fn strip(source : String, mode? : StripMode = Ts) -> String raise StripError

@@ -7,8 +7,7 @@ priv struct LexerSnapshot {
   prev_token_end : Int32
   has_line_terminator_before : Bool
   regex_allowed : Bool
-  template_stack_len : Int32
-  template_stack_top : Int32
+  template_brace_stack : Array[Int32]?
 }
 
 ///|
@@ -33,10 +32,13 @@ fn Lexer::new(src : Bytes) -> Lexer {
   if len >= 3 && src[0] == b'\xEF' && src[1] == b'\xBB' && src[2] == b'\xBF' {
     start = 3
   }
-  // Preserve Hashbang (#!...) on the first line.
+  // Preserve Hashbang (#!...) on the first line (stops at any LineTerminator incl. U+2028/U+2029).
   if start + 1 < len && src[start] == b'#' && src[start + 1] == b'!' {
     start += 2
-    while start < len && src[start] != b'\n' && src[start] != b'\r' {
+    while start < len &&
+          src[start] != b'\n' &&
+          src[start] != b'\r' &&
+          !is_utf8_line_sep(src, start, len) {
       start += 1
     }
   }
@@ -56,8 +58,11 @@ fn Lexer::new(src : Bytes) -> Lexer {
 
 ///|
 fn Lexer::save(self : Lexer) -> LexerSnapshot {
-  let slen = self.template_brace_stack.length()
-  let stop = if slen > 0 { self.template_brace_stack[slen - 1] } else { -1 }
+  let template_brace_stack = if self.template_brace_stack.is_empty() {
+    None
+  } else {
+    Some(self.template_brace_stack.copy())
+  }
   {
     pos: self.pos,
     token_kind: self.token_kind,
@@ -66,8 +71,7 @@ fn Lexer::save(self : Lexer) -> LexerSnapshot {
     prev_token_end: self.prev_token_end,
     has_line_terminator_before: self.has_line_terminator_before,
     regex_allowed: self.regex_allowed,
-    template_stack_len: slen,
-    template_stack_top: stop,
+    template_brace_stack,
   }
 }
 
@@ -80,16 +84,13 @@ fn Lexer::restore(self : Lexer, snap : LexerSnapshot) -> Unit {
   self.prev_token_end = snap.prev_token_end
   self.has_line_terminator_before = snap.has_line_terminator_before
   self.regex_allowed = snap.regex_allowed
-  let cur_len = self.template_brace_stack.length()
-  if cur_len > snap.template_stack_len {
-    self.template_brace_stack.truncate(snap.template_stack_len)
-  } else if cur_len < snap.template_stack_len {
-    while self.template_brace_stack.length() < snap.template_stack_len {
-      self.template_brace_stack.push(0)
-    }
-  }
-  if snap.template_stack_len > 0 {
-    self.template_brace_stack[snap.template_stack_len - 1] = snap.template_stack_top
+  self.template_brace_stack.clear()
+  match snap.template_brace_stack {
+    Some(saved) =>
+      for v in saved {
+        self.template_brace_stack.push(v)
+      }
+    None => ()
   }
 }
 
@@ -186,13 +187,13 @@ fn utf8_char_len(b : Byte) -> Int32 {
 }
 
 ///|
-/// Check whether `[start, end)` contains any `\n` (0x0A) or `\r` (0x0D).
+/// Check whether `[start, end)` contains any line terminator (`\n`, `\r`, U+2028, or U+2029).
 fn has_cr_or_lf(src : Bytes, start : Int32, end : Int32) -> Bool {
   let s = if start < 0 { 0 } else { start }
   let e = if end > src.length() { src.length() } else { end }
   for i in s..<e {
     let b = src[i]
-    if b == b'\n' || b == b'\r' {
+    if b == b'\n' || b == b'\r' || is_utf8_line_sep(src, i, e) {
       return true
     }
   }
@@ -317,7 +318,10 @@ fn Lexer::scan_regex(self : Lexer) -> Unit raise StripError {
     let b = src[self.pos]
     if b == b'\\' {
       self.pos += 1
-      if self.pos >= len || src[self.pos] == b'\n' || src[self.pos] == b'\r' {
+      if self.pos >= len ||
+        src[self.pos] == b'\n' ||
+        src[self.pos] == b'\r' ||
+        is_utf8_line_sep(src, self.pos, len) {
         raise unexpected_token(
           src, start, "Unterminated regular expression literal",
         )
@@ -979,7 +983,16 @@ fn Lexer::next_type_token(self : Lexer) -> Unit raise StripError {
 ///|
 /// Re-lex the current token starting at `token_start` in type mode
 /// (e.g. splitting an already-lexed `<<` into `<` or `>>` into `>`).
+/// Only `<`, `>`, and `/` depend on `type_mode`; skipping all other tokens
+/// avoids re-running stateful template brace stack updates on `{`, `}`, `` ` ``.
 fn Lexer::relex_as_type_token(self : Lexer) -> Unit raise StripError {
+  if self.token_start >= self.len {
+    return
+  }
+  let b = self.src[self.token_start]
+  if b != b'<' && b != b'>' && b != b'/' {
+    return
+  }
   self.pos = self.token_start
   let saved_prev = self.prev_token_end
   let saved_nl = self.has_line_terminator_before
@@ -991,11 +1004,20 @@ fn Lexer::relex_as_type_token(self : Lexer) -> Unit raise StripError {
 ///|
 /// Re-lex the current token starting at `token_start` in normal JS mode
 /// (e.g. after switching back from type mode to expression mode, or changing `regex_allowed`).
+/// Only `<`, `>`, and `/` depend on `type_mode`/`regex_allowed`; skipping all other
+/// tokens avoids double-mutating `template_brace_stack` on `{`, `}`, `` ` ``.
 fn Lexer::relex_normal(
   self : Lexer,
   allow_regex~ : Bool = self.regex_allowed,
 ) -> Unit raise StripError {
   self.regex_allowed = allow_regex
+  if self.token_start >= self.len {
+    return
+  }
+  let b = self.src[self.token_start]
+  if b != b'<' && b != b'>' && b != b'/' {
+    return
+  }
   self.pos = self.token_start
   let saved_prev = self.prev_token_end
   let saved_nl = self.has_line_terminator_before

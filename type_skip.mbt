@@ -5,6 +5,7 @@ let max_nesting_depth : Int32 = 512
 fn Parser::enter_depth(self : Parser) -> Unit raise StripError {
   self.depth += 1
   if self.depth > max_nesting_depth {
+    self.depth_exceeded = true
     raise unexpected_token(
       self.lex.src,
       self.lex.token_start,
@@ -164,7 +165,12 @@ fn Parser::skip_type_parameters(self : Parser) -> Int32 raise StripError {
 /// Expects current token to be `<` (or `<<` which is re-lexed to `<`).
 /// Leaves lexer positioned on the token AFTER `>` (in type mode); returns `gt_end` byte offset.
 fn Parser::skip_type_arguments(self : Parser) -> Int32 raise StripError {
+  let lt_start = self.lex.token_start
+  if self.has_failed_type_args(lt_start) {
+    raise unexpected_token(self.lex.src, lt_start, "Failed type argument list")
+  }
   self.enter_depth()
+  errdefer (if !self.depth_exceeded { self.mark_failed_type_args(lt_start) })
   if self.lex.token_kind == LtLt ||
     self.lex.token_kind == LtEq ||
     self.lex.token_kind == LtLtEq {
@@ -605,8 +611,9 @@ fn Parser::skip_tuple_type(self : Parser) -> Unit raise StripError {
 
 ///|
 /// Parse and skip a primary type expression.
+/// Depth is bounded by the enclosing `skip_type` and every recursive child (`skip_type`,
+/// `skip_tuple_type`, `skip_object_type`, `skip_import_type`, `skip_type_arguments`).
 fn Parser::skip_primary_type(self : Parser) -> Unit raise StripError {
-  self.enter_depth()
   match self.lex.token_kind {
     KwAny
     | KwUnknown
@@ -630,7 +637,6 @@ fn Parser::skip_primary_type(self : Parser) -> Unit raise StripError {
     Minus | Plus => {
       self.lex.next_type_token()
       if self.lex.token_kind != Number {
-        self.leave_depth()
         raise unexpected_token(
           self.lex.src,
           self.lex.token_start,
@@ -649,7 +655,6 @@ fn Parser::skip_primary_type(self : Parser) -> Unit raise StripError {
           self.lex.next_type_token()
           break
         } else {
-          self.leave_depth()
           raise unexpected_token(
             self.lex.src,
             self.lex.token_start,
@@ -663,7 +668,6 @@ fn Parser::skip_primary_type(self : Parser) -> Unit raise StripError {
       self.lex.next_type_token()
       self.skip_type(allow_conditional=true, allow_return_predicate=false)
       if self.lex.token_kind != RParen {
-        self.leave_depth()
         raise unexpected_token(
           self.lex.src,
           self.lex.token_start,
@@ -679,7 +683,6 @@ fn Parser::skip_primary_type(self : Parser) -> Unit raise StripError {
       while self.lex.token_kind == Dot {
         self.lex.next_type_token()
         if !self.lex.token_kind.is_ident_or_keyword() {
-          self.leave_depth()
           raise unexpected_token(
             self.lex.src,
             self.lex.token_start,
@@ -692,16 +695,13 @@ fn Parser::skip_primary_type(self : Parser) -> Unit raise StripError {
         ignore(self.skip_type_arguments())
       }
     }
-    _ => {
-      self.leave_depth()
+    _ =>
       raise unexpected_token(
         self.lex.src,
         self.lex.token_start,
         "Unexpected token in type expression",
       )
-    }
   }
-  self.leave_depth()
 }
 
 ///|
@@ -729,18 +729,21 @@ fn Parser::skip_postfix_type(self : Parser) -> Unit raise StripError {
 ///|
 /// Parse and skip prefix type operators: `keyof`, `readonly`, `unique`, `infer`, `typeof`.
 fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
-  self.enter_depth()
-  match self.lex.token_kind {
-    KwKeyof | KwReadonly | KwUnique => {
-      let snap = self.lex.save()
-      self.lex.next_type_token()
-      if is_type_terminator_or_op(self.lex.token_kind) {
-        self.lex.restore(snap)
-        self.skip_postfix_type()
-      } else {
-        self.skip_prefix_type()
+  // Consume chained `keyof` / `readonly` / `unique` iteratively (no recursion depth burn).
+  for ;; {
+    match self.lex.token_kind {
+      KwKeyof | KwReadonly | KwUnique => {
+        let snap = self.lex.save()
+        self.lex.next_type_token()
+        if is_type_terminator_or_op(self.lex.token_kind) {
+          self.lex.restore(snap)
+          break
+        }
       }
+      _ => break
     }
+  }
+  match self.lex.token_kind {
     KwInfer => {
       let snap = self.lex.save()
       self.lex.next_type_token()
@@ -748,7 +751,7 @@ fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
         !is_type_terminator_or_op(self.lex.token_kind) {
         self.lex.next_type_token()
         if self.lex.token_kind == KwExtends {
-          let ext_snap = self.lex.save()
+          let ext_snap = self.save()
           self.lex.next_type_token()
           try
             self.skip_type(
@@ -756,7 +759,12 @@ fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
               allow_return_predicate=false,
             )
           catch {
-            _ => self.lex.restore(ext_snap)
+            err => {
+              self.restore(ext_snap)
+              if self.depth_exceeded {
+                raise err
+              }
+            }
           } noraise {
             _ => ()
           }
@@ -772,7 +780,6 @@ fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
         self.skip_import_type()
       } else {
         if !self.lex.token_kind.is_ident_or_keyword() {
-          self.leave_depth()
           raise unexpected_token(
             self.lex.src,
             self.lex.token_start,
@@ -783,7 +790,6 @@ fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
         while self.lex.token_kind == Dot {
           self.lex.next_type_token()
           if !self.lex.token_kind.is_ident_or_keyword() {
-            self.leave_depth()
             raise unexpected_token(
               self.lex.src,
               self.lex.token_start,
@@ -805,7 +811,6 @@ fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
         } else {
           self.skip_type(allow_conditional=true, allow_return_predicate=false)
           if self.lex.token_kind != RBracket {
-            self.leave_depth()
             raise unexpected_token(
               self.lex.src,
               self.lex.token_start,
@@ -818,7 +823,6 @@ fn Parser::skip_prefix_type(self : Parser) -> Unit raise StripError {
     }
     _ => self.skip_postfix_type()
   }
-  self.leave_depth()
 }
 
 ///|
@@ -920,20 +924,30 @@ fn Parser::skip_type(
   }
   // 3. Non-generic function type: `(Params) => Ret` (disambiguated from `(Type)`)
   if allow_function_type && self.lex.token_kind == LParen {
-    let snap = self.lex.save()
-    let is_fn_type = try {
-      self.skip_type_param_list()
-      self.lex.token_kind == Arrow
-    } catch {
-      _ => false
+    let start_pos = self.lex.token_start
+    if !self.has_failed_fn_type(start_pos) {
+      let snap = self.save()
+      let is_fn_type = try {
+        self.skip_type_param_list()
+        self.lex.token_kind == Arrow
+      } catch {
+        err => {
+          if self.depth_exceeded {
+            self.restore(snap)
+            raise err
+          }
+          false
+        }
+      }
+      if is_fn_type {
+        self.lex.next_type_token()
+        self.skip_type(allow_conditional=true, allow_return_predicate=true)
+        self.leave_depth()
+        return
+      }
+      self.restore(snap)
+      self.mark_failed_fn_type(start_pos)
     }
-    if is_fn_type {
-      self.lex.next_type_token()
-      self.skip_type(allow_conditional=true, allow_return_predicate=true)
-      self.leave_depth()
-      return
-    }
-    self.lex.restore(snap)
   }
   // 4. `asserts x [is Type]` return type predicate
   if allow_return_predicate && self.lex.token_kind == KwAsserts {
@@ -972,13 +986,19 @@ fn Parser::skip_type(
   self.skip_union_type()
   // 7. Conditional type: `T extends U ? X : Y`
   if allow_conditional && self.lex.token_kind == KwExtends {
-    let snap = self.lex.save()
+    let snap = self.save()
     self.lex.next_type_token()
     let ok = try {
       self.skip_type(allow_conditional=false, allow_return_predicate=false)
       self.lex.token_kind == Question
     } catch {
-      _ => false
+      err => {
+        if self.depth_exceeded {
+          self.restore(snap)
+          raise err
+        }
+        false
+      }
     }
     if ok {
       self.lex.next_type_token()
@@ -994,7 +1014,7 @@ fn Parser::skip_type(
       self.lex.next_type_token()
       self.skip_type(allow_conditional=true, allow_return_predicate=false)
     } else {
-      self.lex.restore(snap)
+      self.restore(snap)
     }
   }
   self.leave_depth()

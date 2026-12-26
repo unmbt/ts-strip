@@ -18,5 +18,3 @@ keywords = [
 ]
 
 description = "Lightweight, zero-dependency, single-pass TypeScript type-stripping library in pure MoonBit"
-
-source = "src"

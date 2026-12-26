@@ -39,8 +39,8 @@ jobs:
       - name: Setup MoonBit
         uses: hustcer/setup-moonbit@v1
         with:
-          version: '1.0.0-rc1+3c0520448'
-          core-version: '1.0.0-rc1+3c0520448'
+          version: '1.0.0-rc3+59b6157b9'
+          core-version: '1.0.0-rc3+59b6157b9'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -55,7 +55,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           moon info
-          git diff --exit-code src/pkg.generated.mbti
+          git diff --exit-code pkg.generated.mbti
 
       - name: Check All Four Targets
         run: |
@@ -86,8 +86,8 @@ jobs:
       - name: Setup MoonBit
         uses: hustcer/setup-moonbit@v1
         with:
-          version: '1.0.0-rc1+3c0520448'
-          core-version: '1.0.0-rc1+3c0520448'
+          version: '1.0.0-rc3+59b6157b9'
+          core-version: '1.0.0-rc3+59b6157b9'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -130,8 +130,8 @@ jobs:
       - name: Setup MoonBit
         uses: hustcer/setup-moonbit@v1
         with:
-          version: '1.0.0-rc1+3c0520448'
-          core-version: '1.0.0-rc1+3c0520448'
+          version: '1.0.0-rc3+59b6157b9'
+          core-version: '1.0.0-rc3+59b6157b9'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

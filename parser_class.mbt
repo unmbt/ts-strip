@@ -685,24 +685,15 @@ fn Parser::parse_class_body(
     match self.lex.token_kind {
       LBracket => {
         is_computed = true
-        if !is_ambient_or_abstract {
+        let edits_before = self.edits.length()
+        self.advance(allow_regex=true)
+        ignore(self.parse_assignment_expr(allow_in=true))
+        if self.lex.token_kind == RBracket {
           self.advance(allow_regex=true)
-          ignore(self.parse_assignment_expr(allow_in=true))
-          if self.lex.token_kind == RBracket {
-            self.advance(allow_regex=true)
-          }
-        } else {
-          // Ambient computed key: skip balanced `[...]`
-          self.advance(allow_regex=true)
-          let mut bal = 1
-          while bal > 0 && self.lex.token_kind != Eof {
-            if self.lex.token_kind == LBracket {
-              bal += 1
-            } else if self.lex.token_kind == RBracket {
-              bal -= 1
-            }
-            self.advance(allow_regex=true)
-          }
+        }
+        // Ambient/abstract members are blanked as a whole by the outer blank_stmt.
+        if is_ambient_or_abstract {
+          self.edits.truncate(edits_before)
         }
       }
       String | Number | PrivateIdent => self.advance(allow_regex=true)
@@ -783,7 +774,13 @@ fn Parser::parse_class_body(
         }
         self.lex.token_kind != LBrace
       } catch {
-        _ => false
+        err => {
+          if self.depth_exceeded {
+            self.restore(sig_snap)
+            raise err
+          }
+          false
+        }
       }
       if is_overload {
         let mut end = self.lex.prev_token_end

@@ -2,7 +2,7 @@
 
 > **模块标识**：`unmbt/ts-strip`（纯 MoonBit 轻量级、零外部依赖、单趟无 AST 的 TypeScript 类型擦除库，对齐 Node.js `amaro` / TypeScript `erasableSyntaxOnly` / `ts-blank-space`）  
 > **支持目标**：全四目标（`native` / `js` / `wasm` / `wasm-gc`），零第三方依赖  
-> **目标编译器与工具链**：MoonBit `v1.0.0-rc1+`（`moon 0.1.20261126+`），现代 `moon.mod` / `moon.pkg` DSL  
+> **目标编译器与工具链**：MoonBit `v1.0.0-rc3+`，现代 `moon.mod` / `moon.pkg` DSL  
 > **许可协议**：MIT（第三方依赖许可见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)）  
 > **文档用途**：面向 AI 编码智能体的顶层协作入口、红线约束与验收门禁。在修改任何代码前，必须先阅读本总纲与 [`docs/README.md`](./docs/README.md)，并按任务加载对应 `docs/spec/`、`docs/architecture/` 与 `docs/decisions/` 文档。
 
@@ -29,7 +29,7 @@
 | **红线 #3：纯 JS 逐字节守恒** | `edits.is_empty()` 直接零拷贝返回原 `Bytes`；严格保护 `type`/`interface`/`declare`/`as`/`satisfies`/`module` 等上下文关键字作为普通变量/属性名 | **严禁**误擦除合法纯 JS（如 `const type = 1`、`module.exports = {}`、`import type from "m"`、`class C { public = 1 }`） |
 | **严禁静默兜底与越界 Non-Goals** | 遇到 `enum`、`const enum`、非 `declare` `namespace`/`module`、`constructor(public x: T)`、`import x = require(...)`、`export =`、旧版实验性装饰器必须立即 `raise UnsupportedSyntax(message~, offset~, line~, col~)` | **严禁**静默跳过不支持语法产出损坏 JS；严禁自行实现类型检查、SourceMap、运行时降级转译或未立项的 JSX/TSX |
 | **关键算法防翻车** | `Lexer` 的 `regex_allowed` 由 `Parser` 显式驱动（`as`/`satisfies`/`!` 后置 `false`）；用 `template_brace_stack` 追踪模板嵌套；`type_skip` 内遇 `>` 恒按单字节切分不合并 `>>`/`>>>` | 严禁把 `(x as number) / 2` 或 `x! / 2` 的 `/` 误判为正则起始；严禁在 `type_skip` 里误吃 `Array<Array<T>>` 的 `>>` |
-| **MoonBit v1.0.0-rc1+ 规范** | 使用 `moon.mod`（`source = "src"`）与 `moon.pkg`；顶层项以 `///|` 分隔；使用 `pub(all) suberror StripError` 与 `raise StripError` 现代传播语法；按需在报错慢路径计算 `(line, col)` | 严禁新建废弃的 `moon.mod.json`/`moon.pkg.json`；严禁使用已废弃的 `fn!()` / `?` 错误后缀；严禁引入任何外部第三方依赖 |
+| **MoonBit v1.0.0-rc3+ 规范** | 使用根目录包布局（`moon.mod` + 根目录 `moon.pkg` + `README.mbt.md`）；顶层项以 `///|` 分隔；使用 `pub(all) suberror StripError` 与 `raise StripError` 现代传播语法；按需在报错慢路径计算 `(line, col)` | 严禁新建废弃的 `moon.mod.json`/`moon.pkg.json`；严禁使用已废弃的 `fn!()` / `?` 错误后缀；严禁引入任何外部第三方依赖 |
 
 ## 3. AI Vibe Coding 协同执行纪律
 

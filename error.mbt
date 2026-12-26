@@ -59,6 +59,14 @@ fn compute_line_col(source : Bytes, offset : Int32) -> (Int32, Int32) {
       line += 1
       col = 1
       i += 1
+    } else if b == b'\xE2' &&
+      i + 2 < limit &&
+      source[i + 1] == b'\x80' &&
+      (source[i + 2] == b'\xA8' || source[i + 2] == b'\xA9') {
+      // UTF-8 U+2028 (LS) / U+2029 (PS)
+      line += 1
+      col = 1
+      i += 3
     } else {
       if (b.to_int() & 0xC0) != 0x80 {
         col += 1

@@ -3,6 +3,10 @@ priv struct Parser {
   lex : Lexer
   edits : Array[Edit]
   mut depth : Int32
+  mut depth_exceeded : Bool
+  mut failed_paren_arrow : Set[Int32]?
+  mut failed_fn_type : Set[Int32]?
+  mut failed_type_args : Set[Int32]?
 }
 
 ///|
@@ -14,7 +18,89 @@ priv struct ParserSnapshot {
 
 ///|
 fn Parser::new(source : Bytes) -> Parser {
-  { lex: Lexer::new(source), edits: [], depth: 0, }
+  {
+    lex: Lexer::new(source),
+    edits: [],
+    depth: 0,
+    depth_exceeded: false,
+    failed_paren_arrow: None,
+    failed_fn_type: None,
+    failed_type_args: None,
+  }
+}
+
+///|
+fn Parser::has_failed_paren_arrow(self : Parser, pos : Int32) -> Bool {
+  match self.failed_paren_arrow {
+    Some(s) => s.contains(pos)
+    None => false
+  }
+}
+
+///|
+fn Parser::mark_failed_paren_arrow(self : Parser, pos : Int32) -> Unit {
+  match self.failed_paren_arrow {
+    Some(s) => s.insert(pos)
+    None => self.failed_paren_arrow = Some(Set([pos]))
+  }
+}
+
+///|
+fn Parser::has_failed_fn_type(self : Parser, pos : Int32) -> Bool {
+  match self.failed_fn_type {
+    Some(s) => s.contains(pos)
+    None => false
+  }
+}
+
+///|
+fn Parser::mark_failed_fn_type(self : Parser, pos : Int32) -> Unit {
+  match self.failed_fn_type {
+    Some(s) => s.insert(pos)
+    None => self.failed_fn_type = Some(Set([pos]))
+  }
+}
+
+///|
+fn Parser::has_failed_type_args(self : Parser, pos : Int32) -> Bool {
+  match self.failed_type_args {
+    Some(s) => s.contains(pos)
+    None => false
+  }
+}
+
+///|
+fn Parser::mark_failed_type_args(self : Parser, pos : Int32) -> Unit {
+  match self.failed_type_args {
+    Some(s) => s.insert(pos)
+    None => self.failed_type_args = Some(Set([pos]))
+  }
+}
+
+///|
+/// Heuristic for whether `/` after token `k` can start a regex literal (vs division).
+fn allow_regex_after_token(k : TokenKind) -> Bool {
+  match k {
+    KwAwait | KwYield => true
+    Ident
+    | PrivateIdent
+    | Number
+    | String
+    | Regex
+    | TemplateNoSub
+    | TemplateTail
+    | RParen
+    | RBracket
+    | PlusPlus
+    | MinusMinus
+    | KwThis
+    | KwSuper
+    | KwTrue
+    | KwFalse
+    | KwNull => false
+    _ if k.is_contextual_ident() => false
+    _ => true
+  }
 }
 
 ///|
@@ -99,26 +185,7 @@ fn Parser::skip_balanced_braces_raw(self : Parser) -> Int32 raise StripError {
         self.advance(allow_regex=true)
       }
       TemplateHead | TemplateMiddle => self.advance(allow_regex=true)
-      k => {
-        let allow_re = match k {
-          Ident
-          | PrivateIdent
-          | Number
-          | String
-          | Regex
-          | TemplateNoSub
-          | TemplateTail
-          | RParen
-          | RBracket
-          | KwThis
-          | KwSuper
-          | KwTrue
-          | KwFalse
-          | KwNull => false
-          _ => true
-        }
-        self.advance(allow_regex=allow_re)
-      }
+      k => self.advance(allow_regex=allow_regex_after_token(k))
     }
   }
   self.leave_depth()
@@ -155,25 +222,8 @@ fn Parser::skip_balanced_parens_raw(self : Parser) -> Int32 raise StripError {
         last_end = self.lex.token_end
         self.advance(allow_regex=false)
       }
-      k => {
-        let allow_re = match k {
-          Ident
-          | PrivateIdent
-          | Number
-          | String
-          | Regex
-          | TemplateNoSub
-          | TemplateTail
-          | RBracket
-          | KwThis
-          | KwSuper
-          | KwTrue
-          | KwFalse
-          | KwNull => false
-          _ => true
-        }
-        self.advance(allow_regex=allow_re)
-      }
+      TemplateHead | TemplateMiddle => self.advance(allow_regex=true)
+      k => self.advance(allow_regex=allow_regex_after_token(k))
     }
   }
   self.leave_depth()
@@ -274,7 +324,13 @@ fn Parser::try_parse_type_alias_decl(
       ignore(self.skip_type_parameters())
       self.lex.token_kind == Eq
     } catch {
-      _ => false
+      err => {
+        if self.depth_exceeded {
+          self.restore(snap)
+          raise err
+        }
+        false
+      }
     }
     if !ok {
       self.restore(snap)
@@ -1268,7 +1324,13 @@ fn Parser::try_parse_function_overload(
       self.lex.relex_normal(allow_regex=true)
       true
     } catch {
-      _ => false
+      err => {
+        if self.depth_exceeded {
+          self.restore(snap)
+          raise err
+        }
+        false
+      }
     }
     if !ok {
       self.restore(snap)
@@ -1525,7 +1587,7 @@ fn Parser::parse_statement(
     }
     KwLet => {
       let snap = self.save()
-      self.advance(allow_regex=true)
+      self.advance(allow_regex=false)
       if (
           !self.lex.has_line_terminator_before &&
           is_binding_start(self.lex.token_kind)
@@ -1540,7 +1602,7 @@ fn Parser::parse_statement(
     }
     KwUsing => {
       let snap = self.save()
-      self.advance(allow_regex=true)
+      self.advance(allow_regex=false)
       if !self.lex.has_line_terminator_before &&
         self.lex.token_kind.is_contextual_ident() {
         (false, self.parse_var_decl(allow_in=true, consume_semi=true))
@@ -1643,13 +1705,28 @@ fn Parser::parse_statement(
         self.advance(allow_regex=true)
         if self.lex.token_kind != Semicolon {
           match self.lex.token_kind {
-            KwVar | KwConst | KwLet => {
+            KwVar | KwConst => {
               self.advance(allow_regex=true)
               ignore(self.parse_var_decl(allow_in=false, consume_semi=false))
             }
+            KwLet => {
+              let snap = self.save()
+              self.advance(allow_regex=false)
+              let is_decl = match self.lex.token_kind {
+                LBrace | LBracket => true
+                k if k.is_contextual_ident() => true
+                _ => false
+              }
+              if is_decl {
+                ignore(self.parse_var_decl(allow_in=false, consume_semi=false))
+              } else {
+                self.restore(snap)
+                ignore(self.parse_expr(allow_in=false))
+              }
+            }
             KwUsing => {
               let snap = self.save()
-              self.advance(allow_regex=true)
+              self.advance(allow_regex=false)
               if !self.lex.has_line_terminator_before &&
                 self.lex.token_kind.is_contextual_ident() &&
                 self.lex.token_kind != KwOf &&

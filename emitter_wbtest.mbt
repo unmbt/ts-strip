@@ -63,3 +63,43 @@ test "emitter: sorts out-of-order edits" {
   let out = @utf8.decode_lossy(apply_edits(src, edits))
   inspect(out, content="let a         = 1       ;")
 }
+
+///|
+test "error: compute_line_col counts U+2028 and U+2029 as line breaks" {
+  let s = @utf8.encode("ab\u{2028}cd\u{2029}ef")
+  // "ab"(2) + LS(3) = 5 -> "cd"(2) = 7 + PS(3) = 10 -> "ef"
+  debug_inspect(compute_line_col(s, 0), content="(1, 1)")
+  debug_inspect(compute_line_col(s, 2), content="(1, 3)")
+  debug_inspect(compute_line_col(s, 5), content="(2, 1)")
+  debug_inspect(compute_line_col(s, 7), content="(2, 3)")
+  debug_inspect(compute_line_col(s, 10), content="(3, 1)")
+  debug_inspect(compute_line_col(s, 12), content="(3, 3)")
+}
+
+///|
+test "emitter: Blank preserves U+2028/U+2029 and does not overwrite same-start ReplaceByte" {
+  let src = @utf8.encode("type A =\u{2028}string;")
+  let edits : Array[Edit] = [
+    { start: 0, end: 1, kind: ReplaceByte(b';'), },
+    { start: 0, end: src.length(), kind: Blank, },
+  ]
+  let out = apply_edits(src, edits)
+  inspect(out.length() == src.length(), content="true")
+  inspect(@utf8.decode_lossy(out), content=";       \u{2028}       ")
+}
+
+///|
+test "emitter: ReplaceByte refuses to corrupt any byte of UTF-8 U+2028/U+2029" {
+  let src = @utf8.encode("a\u{2028}b\u{2029}c")
+  // U+2028 occupies bytes 1, 2, 3; U+2029 occupies bytes 5, 6, 7.
+  let edits : Array[Edit] = [
+    { start: 1, end: 2, kind: ReplaceByte(b';'), },
+    { start: 2, end: 3, kind: ReplaceByte(b';'), },
+    { start: 3, end: 4, kind: ReplaceByte(b';'), },
+    { start: 5, end: 6, kind: ReplaceByte(b';'), },
+    { start: 6, end: 7, kind: ReplaceByte(b';'), },
+    { start: 7, end: 8, kind: ReplaceByte(b';'), },
+  ]
+  let out = apply_edits(src, edits)
+  inspect(out == src, content="true")
+}

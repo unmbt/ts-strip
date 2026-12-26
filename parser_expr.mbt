@@ -240,10 +240,11 @@ fn Parser::parse_binary_expr(
     if !self.lex.has_line_terminator_before &&
       (self.lex.token_kind == KwAs || self.lex.token_kind == KwSatisfies) &&
       11 >= min_prec {
+      let is_as = self.lex.token_kind == KwAs
       let as_start = left.end
       let kw_offset = self.lex.token_start
       self.lex.next_type_token()
-      if self.lex.token_kind == KwConst {
+      if is_as && self.lex.token_kind == KwConst {
         // `expr as const`
         let end = self.lex.token_end
         self.lex.next_type_token()
@@ -627,6 +628,73 @@ fn is_valid_instantiation_successor(lex : Lexer, gt_end : Int32) -> Bool {
 }
 
 ///|
+/// Non-recursive O(n) pre-check confirming that `<` at `lt_start` has a matching
+/// top-level `>` before `;`, `Eof`, or an unmatched closing delimiter.
+/// Marks all unmatched top-level `<` offsets encountered in `failed_type_args` so
+/// long flat comparison chains like `a < v0 < v1 < ... < v500;` never recurse
+/// into `skip_type_arguments` or trigger `max_nesting_depth`.
+fn Parser::has_matching_gt_for_type_args(self : Parser) -> Bool {
+  let snap = self.lex.save()
+  let lt_stack : Array[Int32] = []
+  let ok = try {
+    if self.lex.token_kind == LtLt ||
+      self.lex.token_kind == LtEq ||
+      self.lex.token_kind == LtLtEq {
+      self.lex.relex_as_type_token()
+    }
+    if self.lex.token_kind != Lt {
+      self.lex.restore(snap)
+      return false
+    }
+    lt_stack.push(self.lex.token_start)
+    let mut paren_bal = 0
+    let mut brace_bal = 0
+    let mut bracket_bal = 0
+    let mut matched = false
+    for ;; {
+      self.lex.next_type_token()
+      match self.lex.token_kind {
+        Eof => break
+        LParen => paren_bal += 1
+        RParen => if paren_bal > 0 { paren_bal -= 1 } else { break }
+        LBrace => brace_bal += 1
+        RBrace => if brace_bal > 0 { brace_bal -= 1 } else { break }
+        LBracket => bracket_bal += 1
+        RBracket => if bracket_bal > 0 { bracket_bal -= 1 } else { break }
+        Semicolon =>
+          if paren_bal == 0 && brace_bal == 0 && bracket_bal == 0 {
+            break
+          }
+        Lt =>
+          if paren_bal == 0 && brace_bal == 0 && bracket_bal == 0 {
+            lt_stack.push(self.lex.token_start)
+          }
+        Gt =>
+          if paren_bal == 0 && brace_bal == 0 && bracket_bal == 0 {
+            ignore(lt_stack.pop())
+            if lt_stack.is_empty() {
+              matched = true
+              break
+            }
+          }
+        _ => ()
+      }
+    }
+    matched
+  } catch {
+    // Let the real parser surface any lexer error (e.g. unterminated string) at the right site.
+    _ => true
+  }
+  self.lex.restore(snap)
+  if !ok {
+    for pos in lt_stack {
+      self.mark_failed_type_args(pos)
+    }
+  }
+  ok
+}
+
+///|
 /// Speculatively parse `<TypeArgs>` in expression postfix position (e.g. `fn<T>(x)`,
 /// `tag<T>\`...\``, `const f = id<T>;`, `new C<T>()`).
 /// If valid, blanks `[lt_start, gt_end)` and leaves lexer on next token (normal mode, `regex_allowed = false`),
@@ -635,11 +703,21 @@ fn Parser::try_parse_expr_type_args(
   self : Parser,
   is_new_target~ : Bool,
 ) -> Int32? raise StripError {
-  let snap = self.save()
   let lt_start = self.lex.token_start
+  if self.has_failed_type_args(lt_start) {
+    return None
+  }
+  if !self.has_matching_gt_for_type_args() {
+    return None
+  }
+  let snap = self.save()
   let gt_end = self.skip_type_arguments() catch {
-    _ => {
+    err => {
       self.restore(snap)
+      if self.depth_exceeded {
+        raise err
+      }
+      self.mark_failed_type_args(lt_start)
       return None
     }
   }
@@ -647,6 +725,7 @@ fn Parser::try_parse_expr_type_args(
   if self.lex.token_start == gt_end &&
     (self.lex.token_kind == Eq || self.lex.token_kind == Gt) {
     self.restore(snap)
+    self.mark_failed_type_args(lt_start)
     return None
   }
   self.lex.relex_normal(allow_regex=false)
@@ -658,6 +737,7 @@ fn Parser::try_parse_expr_type_args(
   }
   if !valid {
     self.restore(snap)
+    self.mark_failed_type_args(lt_start)
     return None
   }
   self.blank_span(lt_start, gt_end)
@@ -903,8 +983,11 @@ fn Parser::try_parse_generic_arrow(
   let snap = self.save()
   let lt_start = self.lex.token_start
   let gt_end = self.skip_type_parameters() catch {
-    _ => {
+    err => {
       self.restore(snap)
+      if self.depth_exceeded {
+        raise err
+      }
       return None
     }
   }
@@ -915,8 +998,11 @@ fn Parser::try_parse_generic_arrow(
   }
   let open_paren_start = self.lex.token_start
   let close_paren_start = self.parse_param_list(is_constructor=false) catch {
-    _ => {
+    err => {
       self.restore(snap)
+      if self.depth_exceeded {
+        raise err
+      }
       return None
     }
   }
@@ -935,7 +1021,13 @@ fn Parser::try_parse_generic_arrow(
       )
       true
     } catch {
-      _ => false
+      err => {
+        if self.depth_exceeded {
+          self.restore(snap)
+          raise err
+        }
+        false
+      }
     }
     if !ok {
       self.restore(snap)
@@ -975,10 +1067,18 @@ fn Parser::try_parse_paren_arrow(
   self : Parser,
   allow_in~ : Bool,
 ) -> ExprInfo? raise StripError {
+  let start_pos = self.lex.token_start
+  if self.has_failed_paren_arrow(start_pos) {
+    return None
+  }
   let snap = self.save()
   let close_paren_start = self.parse_param_list(is_constructor=false) catch {
-    _ => {
+    err => {
       self.restore(snap)
+      if self.depth_exceeded {
+        raise err
+      }
+      self.mark_failed_paren_arrow(start_pos)
       return None
     }
   }
@@ -997,10 +1097,17 @@ fn Parser::try_parse_paren_arrow(
       )
       true
     } catch {
-      _ => false
+      err => {
+        if self.depth_exceeded {
+          self.restore(snap)
+          raise err
+        }
+        false
+      }
     }
     if !ok {
       self.restore(snap)
+      self.mark_failed_paren_arrow(start_pos)
       return None
     }
     ret_end = self.lex.prev_token_end
@@ -1008,6 +1115,7 @@ fn Parser::try_parse_paren_arrow(
   }
   if self.lex.token_kind != Arrow || self.lex.has_line_terminator_before {
     self.restore(snap)
+    self.mark_failed_paren_arrow(start_pos)
     return None
   }
   let arrow_start = self.lex.token_start

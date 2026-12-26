@@ -6,8 +6,26 @@ pub(all) enum StripMode {
 }
 
 ///|
+fn strip_utf8_internal(
+  source : Bytes,
+  mode~ : StripMode = Ts,
+) -> (Bytes, Bool) raise StripError {
+  ignore(mode)
+  if source.is_empty() {
+    return (source, true)
+  }
+  let parser = Parser::new(source)
+  parser.parse_program()
+  if parser.edits.is_empty() {
+    (source, true)
+  } else {
+    (apply_edits(source, parser.edits), false)
+  }
+}
+
+///|
 /// Strip erasable TypeScript syntax from UTF-8 `Bytes` while preserving
-/// exact byte length and 100% of `\n` / `\r` line breaks.
+/// exact byte length and 100% of `\n`, `\r`, U+2028, and U+2029 line breaks.
 ///
 /// Pure JavaScript inputs without erasable TypeScript syntax return `source`
 /// untouched with zero extra copy.
@@ -23,17 +41,14 @@ pub fn strip_utf8(
   source : Bytes,
   mode~ : StripMode = Ts,
 ) -> Bytes raise StripError {
-  ignore(mode)
-  if source.is_empty() {
-    return source
-  }
-  let parser = Parser::new(source)
-  parser.parse_program()
-  apply_edits(source, parser.edits)
+  strip_utf8_internal(source, mode~).0
 }
 
 ///|
 /// Strip erasable TypeScript syntax from a `String`.
+///
+/// Pure JavaScript inputs without erasable TypeScript syntax return `source`
+/// directly without decoding back from UTF-8.
 ///
 /// # Example
 /// ```mbt check
@@ -55,6 +70,10 @@ pub fn strip(
     return source
   }
   let bytes = @utf8.encode(source)
-  let out = strip_utf8(bytes, mode~)
-  @utf8.decode_lossy(out)
+  let (out, unchanged) = strip_utf8_internal(bytes, mode~)
+  if unchanged {
+    source
+  } else {
+    @utf8.decode_lossy(out)
+  }
 }

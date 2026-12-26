@@ -13,7 +13,7 @@
 
 - **零外部依赖、全后端支持**：纯 MoonBit 实现，同时支持 `native`、`wasm`、`wasm-gc` 与 `js` 全部四个编译目标。
 - **无 AST 单趟架构**：不构造完整 AST 与全量 Token 数组，单趟递归下降扫描收集等长编辑区间并执行一次线性覆写，吞吐高、延迟极低。
-- **行列号严格守恒**：擦除时 100% 保留所有 `\n` 与 `\r` 换行符，配合 ASI 分号防护与多行泛型箭头括号移位，V8 报错堆栈与原 `.ts` 行号 1:1 精确对齐。
+- **行列号严格守恒**：擦除时 100% 保留所有 `\n`、`\r`、U+2028 与 U+2029 换行符，配合 ASI 分号防护与多行泛型箭头括号移位，V8 报错堆栈与原 `.ts` 行号 1:1 精确对齐。
 - **对齐 `erasableSyntaxOnly` 标准**：严格对齐 Node.js `amaro`（`--experimental-strip-types`）、Bloomberg `ts-blank-space` 及 TypeScript 5.8 `erasableSyntaxOnly`；遇到需要生成运行时代码的语法立即显式抛出带 `(offset, line, col)` 的错误。
 - **UTF-8 直通接口**：提供 `strip_utf8(Bytes)`，纯 JS 路径零拷贝直返原 `Bytes`，适合直接接入 V8 等 Native JS 引擎管线。
 
@@ -95,8 +95,8 @@ pub(all) enum StripMode {
 }
 
 pub(all) suberror StripError {
-  UnsupportedSyntax(message~ : String, offset~ : Int, line~ : Int, col~ : Int)
-  UnexpectedToken(message~ : String, offset~ : Int, line~ : Int, col~ : Int)
+  UnsupportedSyntax(message~ : String, offset~ : Int32, line~ : Int32, col~ : Int32)
+  UnexpectedToken(message~ : String, offset~ : Int32, line~ : Int32, col~ : Int32)
 }
 
 pub fn strip(source : String, mode? : StripMode = Ts) -> String raise StripError
